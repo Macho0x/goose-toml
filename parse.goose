@@ -180,13 +180,14 @@ fn bail(at: i64, what: const u8[:]) {
 }
 
 fn eat_newline(text: u8[:], pos: i64&) -> bool {
-    if pos >= text.len { return false; }
-    if text[pos] == '\n' {
-        pos++;
+    let i = pos;
+    if i < 0 || i >= text.len { return false; }
+    if text[i] == '\n' {
+        pos = i + 1;
         return true;
     }
-    if text[pos] == '\r' && pos + 1 < text.len && text[pos + 1] == '\n' {
-        pos += 2;
+    if text[i] == '\r' && i + 1 < text.len && text[i + 1] == '\n' {
+        pos = i + 2;
         return true;
     }
     return false;
@@ -194,26 +195,30 @@ fn eat_newline(text: u8[:], pos: i64&) -> bool {
 
 // span is arrays, where a newline is whitespace. A comment never eats the newline.
 fn skip_ws(text: u8[:], pos: i64&, span: bool) {
+    var i = pos;
     loop {
-        if pos >= text.len { return; }
-        let c = text[pos];
+        if i >= text.len { pos = i; return; }
+        let c = text[i];
         if c == ' ' || c == '\t' {
-            pos++;
+            i++;
             continue;
         }
         if span && (c == '\n' || c == '\r') {
+            pos = i;
             if !eat_newline(text, pos) { bail(pos, "control character"); }
+            i = pos;
             continue;
         }
         if c == '#' {
-            pos++;
-            while pos < text.len && text[pos] != '\n' && text[pos] != '\r' {
-                let d = text[pos];
-                if d == 0x7F || (d < 0x20 && d != '\t') { bail(pos, "control character"); }
-                pos++;
+            i++;
+            while i < text.len && text[i] != '\n' && text[i] != '\r' {
+                let d = text[i];
+                if d == 0x7F || (d < 0x20 && d != '\t') { bail(i, "control character"); }
+                i++;
             }
             continue;
         }
+        pos = i;
         return;
     }
 }
@@ -399,20 +404,22 @@ fn read_string(text: u8[:], pos: i64&, decoded: u8[>..]&) -> const u8[:] {
         bail(i, "unclosed string");
     }
 
-    if pos >= text.len { bail(pos, "unclosed string"); }
-    let quote = text[pos];
-    pos++;
+    var i = pos;
+    if i >= text.len { bail(pos, "unclosed string"); }
+    let quote = text[i];
+    i++;
     var multi = false;
-    if pos + 1 < text.len && text[pos] == quote && text[pos + 1] == quote {
+    if i + 1 < text.len && text[i] == quote && text[i + 1] == quote {
         multi = true;
-        pos += 2;
-        if pos < text.len && text[pos] == '\r' {
-            pos++;
-            if pos < text.len && text[pos] == '\n' { pos++; }
-        } else if pos < text.len && text[pos] == '\n' {
-            pos++;
+        i += 2;
+        if i < text.len && text[i] == '\r' {
+            i++;
+            if i < text.len && text[i] == '\n' { i++; }
+        } else if i < text.len && text[i] == '\n' {
+            i++;
         }
     }
+    pos = i;
     let start = pos;
     if quote == '\'' { return take_literal(start, multi); }
     return take_basic(start, multi);
@@ -420,46 +427,55 @@ fn read_string(text: u8[:], pos: i64&, decoded: u8[>..]&) -> const u8[:] {
 
 fn read_key(text: u8[:], pos: i64&, decoded: u8[>..]&) -> const u8[:] {
     skip_ws(text, pos, false);
-    if pos >= text.len { bail(pos, "expected a key"); }
-    let c = text[pos];
+    var i = pos;
+    if i >= text.len { bail(pos, "expected a key"); }
+    let c = text[i];
     if c == '"' || c == '\'' {
-        if pos + 2 < text.len && text[pos + 1] == c && text[pos + 2] == c { bail(pos, "multiline key"); }
+        if i + 2 < text.len && text[i + 1] == c && text[i + 2] == c { bail(pos, "multiline key"); }
         return read_string(text, pos, decoded);
     }
     if bare(c) {
-        let start = pos;
-        while pos < text.len && bare(text[pos]) { pos++; }
-        return text[start..pos];
+        let start = i;
+        while i < text.len && bare(text[i]) { i++; }
+        pos = i;
+        return text[start..i];
     }
     bail(pos, "expected a key");
 }
 
 fn read_value(text: u8[:], pos: i64&, decoded: u8[>..]&) -> Value {
     fn bound() {
-        if pos < text.len && bare(text[pos]) { bail(pos, "bad value"); }
+        let i = pos;
+        if i < text.len && bare(text[i]) { bail(pos, "bad value"); }
     }
 
     fn ahead(n: i64, sep: u8) -> bool {
-        if pos + n >= text.len { return false; }
+        let i = pos;
+        if i < 0 || i + n >= text.len { return false; }
         for k in 0..n {
-            if !digit(text[pos + k]) { return false; }
+            if !digit(text[i + k]) { return false; }
         }
-        return text[pos + n] == sep;
+        return text[i + n] == sep;
     }
 
     fn read_n(n: i64, what: const u8[:]) -> i64 {
         var v = 0;
+        var i = pos;
         for k in 0..n {
-            if pos >= text.len || !digit(text[pos]) { bail(pos, what); }
-            v = v * 10 + (text[pos] - '0');
-            pos++;
+            if i >= text.len { pos = i; bail(i, what); }
+            if !digit(text[i]) { pos = i; bail(i, what); }
+            v = v * 10 + (text[i] - '0');
+            i++;
         }
+        pos = i;
         return v;
     }
 
     fn need(c: u8, what: const u8[:]) {
-        if pos >= text.len || text[pos] != c { bail(pos, what); }
-        pos++;
+        let i = pos;
+        if i >= text.len { bail(i, what); }
+        if text[i] != c { bail(i, what); }
+        pos = i + 1;
     }
 
     fn read_hms() {
@@ -469,13 +485,15 @@ fn read_value(text: u8[:], pos: i64&, decoded: u8[>..]&) -> Value {
         need(':', "bad time");
         let ss = read_n(2, "bad time");
         if hh > 23 || mm > 59 || ss > 60 { bail(pos, "bad time"); }
-        if pos < text.len && text[pos] == '.' {
-            pos++;
+        var i = pos;
+        if i < text.len && text[i] == '.' {
+            i++;
             var n = 0;
-            while pos < text.len && digit(text[pos]) {
-                pos++;
+            while i < text.len && digit(text[i]) {
+                i++;
                 n++;
             }
+            pos = i;
             if n == 0 { bail(pos, "bad time"); }
         }
     }
@@ -488,23 +506,27 @@ fn read_value(text: u8[:], pos: i64&, decoded: u8[>..]&) -> Value {
         let day = read_n(2, "bad date");
         if month < 1 || month > 12 || day < 1 || day > month_days(year, month) { bail(pos, "bad date"); }
         var timed = false;
-        if pos < text.len && (text[pos] == 'T' || text[pos] == 't') {
+        var i = pos;
+        if i < text.len && (text[i] == 'T' || text[i] == 't') {
             timed = true;
-            pos++;
-        } else if pos + 1 < text.len && text[pos] == ' ' && digit(text[pos + 1]) {
+            i++;
+            pos = i;
+        } else if i + 1 < text.len && text[i] == ' ' && digit(text[i + 1]) {
             timed = true;
-            pos++;
+            i++;
+            pos = i;
         }
         if !timed {
             bound();
             return Value.Time { when: When.LocalDate, s: text[begin..pos] };
         }
         read_hms();
-        if pos < text.len && (text[pos] == 'Z' || text[pos] == 'z' || text[pos] == '+' || text[pos] == '-') {
-            if text[pos] == 'Z' || text[pos] == 'z' {
-                pos++;
+        i = pos;
+        if i < text.len && (text[i] == 'Z' || text[i] == 'z' || text[i] == '+' || text[i] == '-') {
+            if text[i] == 'Z' || text[i] == 'z' {
+                pos = i + 1;
             } else {
-                pos++;
+                pos = i + 1;
                 let hh = read_n(2, "bad date");
                 need(':', "bad date");
                 let mm = read_n(2, "bad date");
@@ -541,30 +563,37 @@ fn read_value(text: u8[:], pos: i64&, decoded: u8[>..]&) -> Value {
     }
 
     fn eat_digits(what: const u8[:]) {
-        if pos >= text.len || !digit(text[pos]) { bail(pos, what); }
-        while pos < text.len && digit(text[pos]) {
-            pos++;
-            if pos < text.len && text[pos] == '_' {
-                pos++;
-                if pos >= text.len || !digit(text[pos]) { bail(pos, "bad underscore"); }
+        var i = pos;
+        if i >= text.len { bail(i, what); }
+        if !digit(text[i]) { bail(i, what); }
+        while i < text.len && digit(text[i]) {
+            i++;
+            if i < text.len && text[i] == '_' {
+                i++;
+                if i >= text.len { pos = i; bail(i, "bad underscore"); }
+                if !digit(text[i]) { pos = i; bail(i, "bad underscore"); }
             }
         }
+        pos = i;
     }
 
     fn take_radix() -> Value {
-        let kind = text[pos + 1];
+        let i0 = pos;
+        assert(i0 >= 0);
+        assert(i0 + 1 < text.len);
+        let kind = text[i0 + 1];
         var base = 16;
         if kind == 'o' { base = 8; }
         else if kind == 'b' { base = 2; }
-        pos += 2;
-        let start = pos;
+        var i = i0 + 2;
+        let start = i;
         var prev = false;
         var any = false;
-        while pos < text.len {
-            let c = text[pos];
+        while i < text.len {
+            let c = text[i];
             if c == '_' {
-                if !prev { bail(pos, "bad integer"); }
-                pos++;
+                if !prev { pos = i; bail(i, "bad integer"); }
+                i++;
                 prev = false;
                 continue;
             }
@@ -572,8 +601,9 @@ fn read_value(text: u8[:], pos: i64&, decoded: u8[>..]&) -> Value {
             if h < 0 || h >= base { break; }
             prev = true;
             any = true;
-            pos++;
+            i++;
         }
+        pos = i;
         if !any || !prev { bail(pos, "bad integer"); }
         bound();
         let s = strip(start, pos);
@@ -604,24 +634,32 @@ fn read_value(text: u8[:], pos: i64&, decoded: u8[>..]&) -> Value {
     }
 
     fn take_decimal(begin: i64) -> Value {
-        if pos >= text.len || !digit(text[pos]) { bail(pos, "bad number"); }
-        if text[pos] == '0' {
-            pos++;
-            if pos < text.len && digit(text[pos]) { bail(pos, "leading zero"); }
+        var i = pos;
+        if i >= text.len { bail(i, "bad number"); }
+        if !digit(text[i]) { bail(i, "bad number"); }
+        if text[i] == '0' {
+            i++;
+            pos = i;
+            if i < text.len && digit(text[i]) { bail(i, "leading zero"); }
         } else {
             eat_digits("bad number");
+            i = pos;
         }
         var is_float = false;
-        if pos < text.len && text[pos] == '.' {
+        if i < text.len && text[i] == '.' {
             is_float = true;
-            pos++;
+            pos = i + 1;
             eat_digits("bad float");
+            i = pos;
         }
-        if pos < text.len && (text[pos] == 'e' || text[pos] == 'E') {
+        if i < text.len && (text[i] == 'e' || text[i] == 'E') {
             is_float = true;
-            pos++;
-            if pos < text.len && (text[pos] == '+' || text[pos] == '-') { pos++; }
+            i++;
+            if i < text.len && (text[i] == '+' || text[i] == '-') { i++; }
+            pos = i;
             eat_digits("bad float");
+        } else {
+            pos = i;
         }
         bound();
         let s = strip(begin, pos);
@@ -643,8 +681,10 @@ fn read_value(text: u8[:], pos: i64&, decoded: u8[>..]&) -> Value {
     }
 
     fn at_word(w: u8[:]) -> bool {
-        if pos + w.len > text.len || text[pos..pos + w.len] != w { return false; }
-        let after = pos + w.len;
+        let i = pos;
+        if i < 0 || i + w.len > text.len { return false; }
+        if text[i..i + w.len] != w { return false; }
+        let after = i + w.len;
         if after < text.len && bare(text[after]) { return false; }
         return true;
     }
@@ -653,11 +693,14 @@ fn read_value(text: u8[:], pos: i64&, decoded: u8[>..]&) -> Value {
         let begin = pos;
         var neg = false;
         var signed = false;
-        if text[pos] == '+' || text[pos] == '-' {
+        var i = pos;
+        if i >= text.len { bail(i, "bad value"); }
+        if text[i] == '+' || text[i] == '-' {
             signed = true;
-            neg = text[pos] == '-';
-            pos++;
-            if pos >= text.len { bail(pos, "bad value"); }
+            neg = text[i] == '-';
+            i++;
+            pos = i;
+            if i >= text.len { bail(i, "bad value"); }
         }
         if at_word("inf") {
             pos += 3;
@@ -669,15 +712,17 @@ fn read_value(text: u8[:], pos: i64&, decoded: u8[>..]&) -> Value {
         }
         if !signed && ahead(4, '-') { return take_date(begin); }
         if !signed && ahead(2, ':') { return take_time(begin); }
-        if pos + 1 < text.len && text[pos] == '0' && (text[pos + 1] == 'x' || text[pos + 1] == 'o' || text[pos + 1] == 'b') {
-            if signed { bail(pos, "bad integer"); }
+        i = pos;
+        if i + 1 < text.len && text[i] == '0' && (text[i + 1] == 'x' || text[i + 1] == 'o' || text[i + 1] == 'b') {
+            if signed { bail(i, "bad integer"); }
             return take_radix();
         }
         return take_decimal(begin);
     }
 
-    if pos >= text.len { bail(pos, "expected a value"); }
-    let c = text[pos];
+    var i = pos;
+    if i >= text.len { bail(i, "expected a value"); }
+    let c = text[i];
     if c == '"' || c == '\'' { return Value.String { s: read_string(text, pos, decoded) }; }
     if at_word("true") {
         pos += 4;
@@ -807,8 +852,9 @@ fn walk_dotted(text: u8[:], pos: i64&, doc: Node[>..]&, decoded: u8[>..]&, paren
     var key = read_key(text, pos, decoded);
     loop {
         skip_ws(text, pos, false);
-        if pos < text.len && text[pos] == '.' {
-            pos++;
+        let i = pos;
+        if i < text.len && text[i] == '.' {
+            pos = i + 1;
             table .= enter_dotted(doc, table, key, pos);
             key = read_key(text, pos, decoded);
             continue;
@@ -822,8 +868,9 @@ fn walk_header(text: u8[:], pos: i64&, doc: Node[>..]&, decoded: u8[>..]&, paren
     var key = read_key(text, pos, decoded);
     loop {
         skip_ws(text, pos, false);
-        if pos < text.len && text[pos] == '.' {
-            pos++;
+        let i = pos;
+        if i < text.len && text[i] == '.' {
+            pos = i + 1;
             table .= enter_header(doc, table, key, pos);
             key = read_key(text, pos, decoded);
             continue;
@@ -834,68 +881,77 @@ fn walk_header(text: u8[:], pos: i64&, doc: Node[>..]&, decoded: u8[>..]&, paren
 
 recursive fn fill_inline(text: u8[:], pos: i64&, doc: Node[>..]&, decoded: u8[>..]&, node: Node&) {
     skip_ws(text, pos, false);
-    if pos < text.len && text[pos] == '}' {
-        pos++;
+    var i = pos;
+    if i < text.len && text[i] == '}' {
+        pos = i + 1;
         return;
     }
     loop {
         let table, key .= walk_dotted(text, pos, doc, decoded, node);
         skip_ws(text, pos, false);
-        if pos >= text.len || text[pos] != '=' { bail(pos, "expected '='"); }
-        pos++;
+        i = pos;
+        if i >= text.len { bail(i, "expected '='"); }
+        if text[i] != '=' { bail(i, "expected '='"); }
+        pos = i + 1;
         skip_ws(text, pos, false);
         attach(text, pos, doc, decoded, table, key);
         skip_ws(text, pos, false);
-        if pos >= text.len { bail(pos, "unclosed inline table"); }
-        if text[pos] == ',' {
-            pos++;
+        i = pos;
+        if i >= text.len { bail(i, "unclosed inline table"); }
+        if text[i] == ',' {
+            pos = i + 1;
             skip_ws(text, pos, false);
-            if pos < text.len && text[pos] == '}' { bail(pos, "trailing comma"); }
+            i = pos;
+            if i < text.len && text[i] == '}' { bail(i, "trailing comma"); }
             continue;
         }
-        if text[pos] == '}' {
-            pos++;
+        if text[i] == '}' {
+            pos = i + 1;
             return;
         }
-        bail(pos, "expected ',' or '}'");
+        bail(i, "expected ',' or '}'");
     }
 }
 
 recursive fn attach(text: u8[:], pos: i64&, doc: Node[>..]&, decoded: u8[>..]&, parent: Node&, key: const u8[:]) {
     if is_table(parent) && find(parent, key) { bail(pos, "duplicate key"); }
-    if pos >= text.len { bail(pos, "expected a value"); }
-    let c = text[pos];
+    var i = pos;
+    if i >= text.len { bail(i, "expected a value"); }
+    let c = text[i];
     if c == '[' {
         let node .= add(doc, parent, key, Value.Array { count: 0, items: Items.Values });
-        pos++;
+        pos = i + 1;
         skip_ws(text, pos, true);
-        if pos < text.len && text[pos] == ']' {
-            pos++;
+        i = pos;
+        if i < text.len && text[i] == ']' {
+            pos = i + 1;
             return;
         }
         loop {
             attach(text, pos, doc, decoded, node, "");
             skip_ws(text, pos, true);
-            if pos >= text.len { bail(pos, "unclosed array"); }
-            if text[pos] == ',' {
-                pos++;
+            i = pos;
+            if i >= text.len { bail(i, "unclosed array"); }
+            if text[i] == ',' {
+                pos = i + 1;
                 skip_ws(text, pos, true);
-                if pos < text.len && text[pos] == ']' {
-                    pos++;
+                i = pos;
+                if i < text.len && text[i] == ']' {
+                    pos = i + 1;
                     return;
                 }
                 continue;
             }
-            if text[pos] == ']' {
-                pos++;
+            if text[i] == ']' {
+                pos = i + 1;
                 return;
             }
-            bail(pos, "expected ',' or ']'");
+            bail(i, "expected ',' or ']'");
         }
     }
     if c == '{' {
         let node .= add(doc, parent, key, Value.Table { count: 0, kind: TableKind.Inline });
-        pos++;
+        pos = i + 1;
         fill_inline(text, pos, doc, decoded, node);
         return;
     }
@@ -929,10 +985,12 @@ fn parse(text: u8[:], doc: Node[>..]&, decoded: u8[>..]&) -> Node?, u8[>..] {
                 pos++;
             }
             let parent, key .= walk_header(text, pos, doc, decoded, root);
-            if pos >= text.len || text[pos] != ']' { bail(pos, "expected ']'"); }
+            if pos >= text.len { bail(pos, "expected ']'"); }
+            if text[pos] != ']' { bail(pos, "expected ']'"); }
             pos++;
             if aot {
-                if pos >= text.len || text[pos] != ']' { bail(pos, "expected ']'"); }
+                if pos >= text.len { bail(pos, "expected ']'"); }
+                if text[pos] != ']' { bail(pos, "expected ']'"); }
                 pos++;
             }
             let at = pos;
@@ -943,7 +1001,8 @@ fn parse(text: u8[:], doc: Node[>..]&, decoded: u8[>..]&) -> Node?, u8[>..] {
         }
         let table, key .= walk_dotted(text, pos, doc, decoded, current);
         skip_ws(text, pos, false);
-        if pos >= text.len || text[pos] != '=' { bail(pos, "expected '='"); }
+        if pos >= text.len { bail(pos, "expected '='"); }
+        if text[pos] != '=' { bail(pos, "expected '='"); }
         pos++;
         skip_ws(text, pos, false);
         attach(text, pos, doc, decoded, table, key);
